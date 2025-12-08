@@ -120,7 +120,9 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
             speed = "STD"
 
         # when package ends with a non decimal char it's the range
-        if self.package.endswith("I"):
+        if self.package.endswith("E"):
+            part_range = "EXT"
+        elif self.package.endswith("I"):
             part_range = "IND"
         elif self.package.endswith("T1"):
             part_range = "TGrade1"
@@ -158,11 +160,12 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
             "-die_voltage {}".format(self.tcl_name(voltage)),
             "-part_range {}".format(self.tcl_name(part_range)),
             "-adv_options {{TEMPR:{}}}".format(part_range),
-            "-adv_options {VCCI_1.2_VOLTR:COM}",
-            "-adv_options {VCCI_1.5_VOLTR:COM}",
-            "-adv_options {VCCI_1.8_VOLTR:COM}",
-            "-adv_options {VCCI_2.5_VOLTR:COM}",
-            "-adv_options {VCCI_3.3_VOLTR:COM}",
+            # Replaced "COM" with the variable {part_range} in VCCI options
+            "-adv_options {{VCCI_1.2_VOLTR:{}}}".format(part_range),
+            "-adv_options {{VCCI_1.5_VOLTR:{}}}".format(part_range),
+            "-adv_options {{VCCI_1.8_VOLTR:{}}}".format(part_range),
+            "-adv_options {{VCCI_2.5_VOLTR:{}}}".format(part_range),
+            "-adv_options {{VCCI_3.3_VOLTR:{}}}".format(part_range),
             "-adv_options {{VOLTR:{}}}".format(part_range),
         ]))
 
