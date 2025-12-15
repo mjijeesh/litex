@@ -120,7 +120,8 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
         elif device.startswith("m2s") or device.startswith("m2gl"):
             self.special_overrides = common.microsemi_m2s_special_overrides
         elif device.startswith("rt4g"):
-            self.special_overrides = common.microsemi_m2s_special_overrides
+            #self.special_overrides = common.microsemi_m2s_special_overrides
+            self.special_overrides = common.microsemi_polarfire_special_overrides
         else:
             raise ValueError(f"Unsupported device family for device: {platform.device}")
         
@@ -306,6 +307,8 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
         if self.family == "IGLOO2":
             voltage = "1.2"
         elif self.family == "SmartFusion2":
+            voltage = "1.2"
+        elif self.family == "RTG4":
             voltage = "1.2"
 
         return self.die, self.package, self.family,  part_range, speed,voltage
@@ -509,15 +512,20 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
     def build_project_rtg4(self, ip_script_filename=None):
         """Generates the TCL script for SmartFusion2 & IGLOO2  and RTG4 devices."""
         tcl = []
-        device = self.platform.device.lower()
-        if device.startswith("rt4g"):
-            family_name = "RTG4"
-        else:
-            family_name = "None"
+        #device = self.platform.device.lower()
+        #if device.startswith("rt4g"):
+        #    family_name = "RTG4"
+        #else:
+        #    family_name = "None"
 
         #family_name = "SmartFusion2" if device.startswith("m2s") else "IGLOO2"
                 
-        die, package, formatted_speed = self._get_device_parts()
+        #die, package, formatted_speed = self._get_device_parts()
+
+        die, package, family,  part_range, speed,voltage = self._get_device_parts()
+
+       
+
         
         # Create new project
         tcl.append(" ".join([
@@ -531,16 +539,18 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
             "-ondemand_build_dh 0",
             "-use_enhanced_constraint_flow 1", # Note: M2S/IGLOO2 use standard flow
             "-hdl {VERILOG}",
-            f"-family {{{family_name}}}",
+            f"-family {self.tcl_name(family)}",
             f"-die {self.tcl_name(die)}",
             f"-package {self.tcl_name(package)}",
-            f"-speed {self.tcl_name(formatted_speed)}",
-            "-die_voltage {1.2}",
-            "-part_range {MIL}",
+            f"-speed {self.tcl_name(speed)}",
+            "-die_voltage {}".format(self.tcl_name(voltage)),
+            "-part_range {}".format(self.tcl_name(part_range)),
             "-adv_options {IO_DEFT_STD:LVCMOS 3.3V}",
             "-adv_options {RESTRICTPROBEPINS:1}",
             "-adv_options {PLL_SUPPLY:PLL_SUPPLY_33}",
         ]))
+
+
         tcl.append("")
 
         # Add common sources, IPs, constraints, and set root
