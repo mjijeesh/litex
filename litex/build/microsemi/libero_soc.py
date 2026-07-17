@@ -33,9 +33,13 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
         self.package                       = None
         self._tool_version                 = 0.0
         self.additional_io_constraints     = []
+        self.additional_iobank_constraints = []
         self.additional_fp_constraints     = []
         self.additional_timing_constraints = []
+        self.ip_cores                      = []   # to keep the  libero IP instantiation commands
+        self.additional_commands           = []   # to keep additional tcl commands 
 
+    
     # Prepare family here because pdc differs between devices...
     def finalize(self):
         # Device Format: die-XYYYZ
@@ -46,6 +50,10 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
 
         if self.die.startswith("M2GL"):
             self.family = "IGLOO2"
+        elif self.die.startswith("M2S"):
+            self.family = "SmartFusion2"
+        elif self.die.startswith("RT4G"):
+            self.family = "RTG4"
         elif self.die.startswith("MPF"):
             self.family = "PolarFire"
         elif self.die.startswith("A3PE") or self.die.startswith("M1A3PE"):
@@ -59,7 +67,7 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
             else:
                 self.family = "ProASIC3"
         else:
-            raise ValueError(f"unknown family for die: {self.die}")
+            raise error(f"unknown family for die: {self.die}")
 
     def _check_libero(self, strict=True):
         # Detect Libero SoC presence/version.
@@ -89,6 +97,7 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
 
     # IO Constraints (.pdc) ------------------------------------------------------------------------
 
+ # edited on 26th May to avoid fixed yes for reserved i/os like mss /devreset/jtag etc
     def _format_io_constraint(self, c):
         if isinstance(c, Pins):
             if self.family in ["PolarFire"]:
@@ -101,24 +110,57 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
             else:
                 return "-iostd {} ".format(c.name)
         elif isinstance(c, Misc):
-            return "-RES_PULL {} ".format(c.misc)
+            # Extract the string inside Misc() and normalize to uppercase
+            # This handles cases like Misc("SLEW fast") -> "SLEW FAST"
+            misc_str = str(c.misc).upper()
+
+            if "RESERVED" in misc_str:
+                return ""  # Handled separately in _format_io_pdc
+            
+            if "PULLUP" in misc_str:
+                return "-res_pull up "
+            if "PULLDOWN" in misc_str:
+                return "-res_pull down "
+            
+           # if "SLEW" in misc_str:
+           #     # Libero usually expects "High" or "Low" for slew rate.
+           #     # We map "FAST" to "High", and anything else (like "SLOW") to "Low".
+           #     slew_val = "FAST" if "FAST" in misc_str else "SLOW"
+           #     return "-slew {} ".format(slew_val)
+            
+            return ""
+            
         else:
             raise NotImplementedError
-
+        
+   # edited on 26th May to avoid fixed yes for reserved i/os like mss /devreset/jtag etc
     def _format_io_pdc(self, signame, pin, others):
+        # Check if "reserved" flag is passed in Misc constraints
+        has_reserved = any(isinstance(c, Misc) and c.misc == "reserved" for c in others)
+        
         r = "set_io "
         if self.family in ["PolarFire"]:
-            r += "-port_name {} ".format(self.tcl_name(signame))
+            # Wrap the tcl_name in braces for PolarFire
+            r += "-port_name {{{}}} ".format(self.tcl_name(signame))
         else:
-            r += f"{signame} "
-        for c in  ([Pins(pin)] + others):
+            # Wrap the raw signame in braces for SmartFusion / legacy families
+            r += f"{{{signame}}} "
+            
+        for c in ([Pins(pin)] + others):
             r += self._format_io_constraint(c)
-        r += "-fixed {} ".format({True: "true", False: "yes"}[self.family in ["PolarFire"]])
+            
+        # Only add "-fixed" switch if "reserved" has NOT been explicitly set
+        if not has_reserved:
+            r += "-fixed {} ".format({True: "true", False: "yes"}[self.family in ["PolarFire"]])
+            
         r += "\n"
         return r
 
     def build_io_constraints(self):
         pdc = ""
+
+        pdc += "\n".join(self.additional_iobank_constraints) ## added by JM 7th june 2026
+        pdc += "\n" ## add new line for next variables
         for sig, pins, others, resname in self.named_sc:
             if len(pins) > 1:
                 for i, p in enumerate(pins):
@@ -169,6 +211,10 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
         voltage = "1.0"
         if self.family == "IGLOO2":
             voltage = "1.2"
+        elif self.family == "SmartFusion2":
+            voltage = "1.2"
+        elif self.family == "RTG4":
+            voltage = "1.2"
         elif self.family.startswith("ProASIC3"): # ProASIC3L may be 1.2~1.5, 1.2, 1.5
             voltage = "1.5"
 
@@ -190,14 +236,20 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
             "-die_voltage {}".format(self.tcl_name(voltage)),
             "-part_range {}".format(self.tcl_name(part_range)),
             "-adv_options {{TEMPR:{}}}".format(part_range),
-            "-adv_options {VCCI_1.5_VOLTR:COM}",
-            "-adv_options {VCCI_1.8_VOLTR:COM}",
-            "-adv_options {VCCI_2.5_VOLTR:COM}",
-            "-adv_options {VCCI_3.3_VOLTR:COM}",
+            "-adv_options {{VCCI_1.5_VOLTR:{}}}".format(part_range),
+            "-adv_options {{VCCI_1.8_VOLTR:{}}}".format(part_range),
+            "-adv_options {{VCCI_2.5_VOLTR:{}}}".format(part_range),
+            "-adv_options {{VCCI_3.3_VOLTR:{}}}".format(part_range),
             "-adv_options {{VOLTR:{}}}".format(part_range),
         ]
         if not self.family.startswith("ProASIC3"):
-            create_proj_instr.append("-adv_options {VCCI_1.2_VOLTR:COM}")
+            create_proj_instr.append("-adv_options {{VCCI_1.2_VOLTR:{}}}".format(part_range),)
+        if self.family == "SmartFusion2":
+            create_proj_instr.append("-adv_options {IO_DEFT_STD:LVCMOS 3.3V}")
+        if self.family == "RTG4":
+            create_proj_instr.append("-adv_options {IO_DEFT_STD:LVCMOS 2.5V}")
+        if self.family.startswith("Polar"):
+            create_proj_instr.append("-adv_options {IO_DEFT_STD:LVCMOS 1.8V}")
 
         if self._tool_version > 11.9:
             create_proj_instr.append("-ondemand_build_dh 0")
@@ -223,8 +275,21 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
         if self._tool_version > 11.9:
             tcl.append("build_design_hierarchy")
 
+ #---------------------- JM 23 may 2026------------------------------------
+        # add additional tcl files from the user file
+        # Check if the attribute exists and is populated (e.g., a non-empty list/iterable)
+        if hasattr(self.platform.toolchain, "additional_commands") and self.platform.toolchain.additional_commands:
+            # add additional tcl files from the user file
+            for cmd in self.platform.toolchain.additional_commands:
+                tcl.append(cmd + "\n")
+            tcl.append("build_design_hierarchy")
+#----------------------------------------------------- 
+
         # Set top level
         tcl.append("set_root -module {}".format(self.tcl_name(self._build_name + "::work")))
+        tcl.append("derive_constraints_sdc")  # added by JM 7th June 2026
+
+
 
         # Import io constraints
         tcl.append("import_files -{}pdc {}".format(
@@ -310,15 +375,15 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
             if name is None:
                 name = clk_sig
             sdc.append(
-                "create_clock -name {name} -period {period} [get_nets {clk}]".format(
-                    name=name, period=period, clk=clk_sig))
+                "create_clock -name {name} -period " + str(period) +
+                " [get_nets {clk}]".format(name=name, clk=clk_sig))
         for from_, to in sorted(self.false_paths,
                                 key=lambda x: (x[0].duid, x[1].duid)):
             sdc.append(
                 "set_clock_groups "
                 "-group [get_clocks -include_generated_clocks -of [get_nets {from_}]] "
                 "-group [get_clocks -include_generated_clocks -of [get_nets {to}]] "
-                "-asynchronous".format(from_=vns.get_name(from_), to=vns.get_name(to)))
+                "-asynchronous".format(from_=from_, to=to))
 
         # generate sdc
         sdc += self.additional_timing_constraints
@@ -331,9 +396,13 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
         if sys.platform in ("win32", "cygwin"):
             script_ext = ".bat"
             script_contents = "@echo off\nREM Autogenerated by LiteX / git: " + tools.get_litex_git_revision() + "\n\n"
+            copy_stmt = "copy"
+            fail_stmt = " || exit /b"
         else:
             script_ext = ".sh"
             script_contents = "# Autogenerated by LiteX / git: " + tools.get_litex_git_revision() + "\n"
+            copy_stmt = "cp"
+            fail_stmt = " || exit 1"
 
         script_contents += "libero script:" + self._build_name + ".tcl\n"
         script_file = "build_" + self._build_name + script_ext

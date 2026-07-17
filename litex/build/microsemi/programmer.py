@@ -27,7 +27,7 @@ class LiberoProgrammer(GenericProgrammer):
     def load_bitstream(self, bitstream_file):
         raise NotImplementedError("Load bitstream not supported.")
 
-    def flash(self, address, data_file):
+    def flash(self, address=0, data_file=None):
         if which("libero") is None:
            msg = "Unable to find or source Libero SoC toolchain, please make sure libero has been installed corectly.\n"
            raise OSError(msg)
