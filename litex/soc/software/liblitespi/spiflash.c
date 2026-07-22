@@ -285,6 +285,29 @@ static bool spiflash_enable_quad_mode(void)
 }
 #endif
 
+
+// Add the dedicated unprotect command sequence for your specific chip
+
+static void spiflash_global_unprotect(void) {
+	
+#ifdef SPIFLASH_UNPROTECT
+	uint8_t buf[1];
+    #ifdef SPIFLASH_DEBUG
+    printf("Flash hardware check: Executing global block unprotect...\n");
+	#endif 
+    spiflash_write_enable();	
+    
+	w_buf[0] = 0x98;
+	transfer_cmd(w_buf, buf, 1);
+    
+    while (spiflash_read_status_register() & 1) {
+
+        // Wait for internal chip clear state to pass
+    }
+#endif
+}
+
+
 static void page_program(uint32_t addr, uint8_t *data, int len)
 {
 	w_buf[0] = 0x02;
@@ -330,8 +353,14 @@ void spiflash_erase_range(uint32_t addr, uint32_t len)
 	last_addr  = addr + len - 1;
 	last_addr -= last_addr % SPIFLASH_MODULE_ERASE_SIZE;
 
+	// Unlock memory protections once before commencing the range erase
+    spiflash_global_unprotect();
+
 	for (;;) {
+		#ifdef SPIFLASH_DEBUG
 		printf("Erase SPI Flash @0x%08lx", erase_addr);
+		#endif 
+		
 		spiflash_write_enable();
 		spiflash_erase_command(
 			erase_addr,
@@ -339,10 +368,15 @@ void spiflash_erase_range(uint32_t addr, uint32_t len)
 			SPIFLASH_MODULE_ERASE_ADDR_BITS);
 
 		while (spiflash_read_status_register() & 1) {
+
+			#ifdef SPIFLASH_DEBUG
 			printf(".");
+			#endif
 			cdelay(CONFIG_CLOCK_FREQUENCY/25);
 		}
+		#ifdef SPIFLASH_DEBUG
 		printf("\n");
+		#endif
 
 #ifdef SPIFLASH_BASE
 		invd_cpu_dcache_range(
@@ -350,12 +384,14 @@ void spiflash_erase_range(uint32_t addr, uint32_t len)
 			SPIFLASH_MODULE_ERASE_SIZE);
 
 		/* check if region was really erased */
+		#ifdef SPIFLASH_DEBUG
 		for (uint32_t j = 0; j < SPIFLASH_MODULE_ERASE_SIZE; j++) {
 			uint8_t* peek = (((uint8_t*)SPIFLASH_BASE)+erase_addr+j);
 			if (*peek != 0xff) {
 				printf("Error: location 0x%08lx not erased (%0x2x)\n", erase_addr+j, *peek);
 			}
 		}
+		#endif
 #endif
 
 		if (erase_addr == last_addr)
@@ -380,6 +416,9 @@ int spiflash_write_stream(uint32_t addr, uint8_t *stream, uint32_t len)
 	uint32_t w_len = min(len, SPI_FLASH_BLOCK_SIZE);
 	uint32_t offset = 0;
 
+	// Unlock memory protections once before commencing the write
+    spiflash_global_unprotect();
+
 #ifdef SPIFLASH_DEBUG
 	printf("Write SPI Flash @0x%08lx", ((uint32_t)addr));
 #endif
@@ -397,6 +436,8 @@ int spiflash_write_stream(uint32_t addr, uint8_t *stream, uint32_t len)
 #ifdef SPIFLASH_BASE
 		invd_cpu_dcache_range((void *)SPIFLASH_BASE + addr + offset, w_len);
 
+		#ifdef SPIFLASH_DEBUG
+
 		for (uint32_t j = 0; j < w_len; j++) {
 			uint8_t* peek = (((uint8_t*)SPIFLASH_BASE)+addr+offset+j);
 			if (*peek != stream[offset+j]) {
@@ -404,6 +445,7 @@ int spiflash_write_stream(uint32_t addr, uint8_t *stream, uint32_t len)
 				errors++;
 			}
 		}
+		#endif
 #endif
 
 		offset += w_len;

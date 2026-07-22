@@ -141,7 +141,8 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
         r = "set_io "
         if self.family in ["PolarFire"]:
             # Wrap the tcl_name in braces for PolarFire
-            r += "-port_name {{{}}} ".format(self.tcl_name(signame))
+            #r += "-port_name {{{}}} ".format(self.tcl_name(signame))
+            r += "-port_name {} ".format(self.tcl_name(signame))
         else:
             # Wrap the raw signame in braces for SmartFusion / legacy families
             r += f"{{{signame}}} "
