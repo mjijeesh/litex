@@ -37,7 +37,8 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
         self.additional_fp_constraints     = []
         self.additional_timing_constraints = []
         self.ip_cores                      = []   # to keep the  libero IP instantiation commands
-        self.additional_commands           = []   # to keep additional tcl commands 
+        self.additional_commands           = []   # to keep additional tcl commands
+        self.datainit_commands             = []
 
     
     # Prepare family here because pdc differs between devices...
@@ -304,8 +305,9 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
 
         # Import timing constraints
         tcl.append("import_files -convert_EDN_to_HDL 0 -sdc {}".format(self.tcl_name(self._build_name + ".sdc")))
-
-        # Associate constraints with tools
+        
+        
+        # Main SDC file assignment
         tcl.append(" ".join(["organize_tool_files",
             "-tool {SYNTHESIZE}",
             "-file impl/constraint/{}.sdc".format(self._build_name),
@@ -328,12 +330,34 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
             "-input_type {constraint}"
         ]))
 
+        # --- Conditional Association for Derived SDC ---
+        tcl.append(f"set derived_sdc \"impl/constraint/{self._build_name}_derived_constraints.sdc\"")
+        tcl.append("if {[file exists $derived_sdc]} {")
+        tcl.append(f"    organize_tool_files -tool {{SYNTHESIZE}} -file $derived_sdc -module {self._build_name} -input_type {{constraint}}")
+        if not self.family.startswith("ProASIC3"):
+            tcl.append(f"    organize_tool_files -tool {{PLACEROUTE}} -file $derived_sdc -module {self._build_name} -input_type {{constraint}}")
+        tcl.append(f"    organize_tool_files -tool {{VERIFYTIMING}} -file $derived_sdc -module {self._build_name} -input_type {{constraint}}")
+        tcl.append("}")
+          
+
         # Build flow
         if not self.family.startswith("ProASIC3"):
             tcl.append("run_tool -name {CONSTRAINT_MANAGEMENT}")
         tcl.append("run_tool -name {SYNTHESIZE}")
         tcl.append("run_tool -name {PLACEROUTE}")
         tcl.append("run_tool -name {GENERATEPROGRAMMINGDATA}")
+        
+        # -----------------------------------------------------------------
+        # DATA INITIALIZATION FLOW (e.g. RAM.cfg & SPI Flash Image)
+        # Executed AFTER Place & Route and baseline programming data generation
+        # added on 21/07/2026 - Jijeesh
+        # -----------------------------------------------------------------
+        if hasattr(self.platform.toolchain, "datainit_commands") and self.platform.toolchain.datainit_commands:
+            for cmd in self.platform.toolchain.datainit_commands:
+                tcl.append(cmd)
+        #---------------------------------------------------------------------------------        
+              
+        
         if self.family not in ["ProASIC3"]:
             tcl.append("run_tool -name {GENERATEPROGRAMMINGFILE}")
         
@@ -368,7 +392,7 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
 
     # Timing Constraints (.sdc) --------------------------------------------------------------------
 
-    def build_timing_constraints(self, vns):
+    def build_timing_constraints_old(self, vns):
         sdc = []
 
         for clk, [period, name] in sorted(self.clocks.items(), key=lambda x: x[0].duid):
@@ -390,7 +414,43 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
         sdc += self.additional_timing_constraints
         tools.write_to_file(self._build_name + ".sdc", "\n".join(sdc))
         return (self._build_name + ".sdc", "SDC")
+    
+    # Timing Constraints (.sdc) --------------------------------------------------------------------
 
+    def build_timing_constraints(self, vns):
+        sdc = []
+        self._vns = vns
+
+        # Get all top-level physical IO signals registered with the constraint manager
+        io_signals = self.platform.constraint_manager.get_io_signals()
+
+        for clk, [period, name] in sorted(self.clocks.items(), key=lambda x: x[0].duid):
+            clk_sig = vns.get_name(clk)
+            if name is None:
+                name = clk_sig
+
+            # Check if the signal is a top-level pad/port or an internal net
+            is_port = (clk in io_signals) or hasattr(clk, "port")
+            target = f"[get_ports {{{clk_sig}}}]" if is_port else f"[get_nets {{{clk_sig}}}]"
+
+            # Build formatted create_clock constraint
+            sdc.append(f"create_clock -name {name} -period {period:.3f} {target}")
+
+        for from_, to in sorted(self.false_paths, key=lambda x: (x[0].duid, x[1].duid)):
+            from_sig = vns.get_name(from_)
+            to_sig   = vns.get_name(to)
+
+            sdc.append(
+                "set_clock_groups "
+                f"-group [get_clocks -include_generated_clocks -of [get_nets {{{from_sig}}}]] "
+                f"-group [get_clocks -include_generated_clocks -of [get_nets {{{to_sig}}}]] "
+                "-asynchronous"
+            )
+
+        # Generate final .sdc file
+        sdc += self.additional_timing_constraints
+        tools.write_to_file(self._build_name + ".sdc", "\n".join(sdc))
+        return (self._build_name + ".sdc", "SDC")
     # Script ---------------------------------------------------------------------------------------
 
     def build_script(self):
