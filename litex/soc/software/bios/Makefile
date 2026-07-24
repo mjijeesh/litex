@@ -63,8 +63,12 @@ ifneq ($(BIOS_STACK_MARGIN),)
 MEMUSAGE_ARGS += --fail-stack-margin $(BIOS_STACK_MARGIN)
 endif
 
-all: bios.bin
+all: bios.bin bios.hex
 	$(PYTHON) -m litex.soc.software.memusage $(MEMUSAGE_ARGS) bios.elf $(CURDIR)/../include/generated/regions.ld $(TRIPLE)
+%.hex: %.elf
+	$(OBJCOPY) -O binary $< $<.bin
+	$(OBJCOPY) -I binary -O ihex $<.bin $@
+	@rm -f $<.bin
 
 %.bin: %.elf
 	$(OBJCOPY) -O binary $< $@
