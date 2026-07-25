@@ -38,7 +38,7 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
         self.additional_timing_constraints = []
         self.ip_cores                      = []   # to keep the  libero IP instantiation commands
         self.additional_commands           = []   # to keep additional tcl commands
-        self.datainit_commands             = []
+        self.additional_ram_init_commands  = []
 
     
     # Prepare family here because pdc differs between devices...
@@ -306,11 +306,11 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
         # Import timing constraints
         tcl.append("import_files -convert_EDN_to_HDL 0 -sdc {}".format(self.tcl_name(self._build_name + ".sdc")))
         
-        
-        # Main SDC file assignment
+        # Added the derived_constraints also Jijeesh -24/07/2026
         tcl.append(" ".join(["organize_tool_files",
             "-tool {SYNTHESIZE}",
             "-file impl/constraint/{}.sdc".format(self._build_name),
+            "-file impl/constraint/{}_derived_constraints.sdc".format(self._build_name), # added derived constraints                
             "-module {}".format(self._build_name),
             "-input_type {constraint}"
         ]))
@@ -320,26 +320,19 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
                 "-file impl/constraint/io/{}_io.pdc".format(self._build_name),
                 "-file impl/constraint/fp/{}_fp.pdc".format(self._build_name),
                 "-file impl/constraint/{}.sdc".format(self._build_name),
+                "-file impl/constraint/{}_derived_constraints.sdc".format(self._build_name), # added derived constraints
                 "-module {}".format(self._build_name),
                 "-input_type {constraint}"
             ]))
         tcl.append(" ".join(["organize_tool_files",
             "-tool {VERIFYTIMING}",
             "-file impl/constraint/{}.sdc".format(self._build_name),
+            "-file impl/constraint/{}_derived_constraints.sdc".format(self._build_name), # added derived constraints
             "-module {}".format(self._build_name),
             "-input_type {constraint}"
         ]))
 
-        # --- Conditional Association for Derived SDC ---
-        tcl.append(f"set derived_sdc \"impl/constraint/{self._build_name}_derived_constraints.sdc\"")
-        tcl.append("if {[file exists $derived_sdc]} {")
-        tcl.append(f"    organize_tool_files -tool {{SYNTHESIZE}} -file $derived_sdc -module {self._build_name} -input_type {{constraint}}")
-        if not self.family.startswith("ProASIC3"):
-            tcl.append(f"    organize_tool_files -tool {{PLACEROUTE}} -file $derived_sdc -module {self._build_name} -input_type {{constraint}}")
-        tcl.append(f"    organize_tool_files -tool {{VERIFYTIMING}} -file $derived_sdc -module {self._build_name} -input_type {{constraint}}")
-        tcl.append("}")
-          
-
+        
         # Build flow
         if not self.family.startswith("ProASIC3"):
             tcl.append("run_tool -name {CONSTRAINT_MANAGEMENT}")
@@ -352,8 +345,8 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
         # Executed AFTER Place & Route and baseline programming data generation
         # added on 21/07/2026 - Jijeesh
         # -----------------------------------------------------------------
-        if hasattr(self.platform.toolchain, "datainit_commands") and self.platform.toolchain.datainit_commands:
-            for cmd in self.platform.toolchain.datainit_commands:
+        if hasattr(self.platform.toolchain, "additional_ram_init_commands") and self.platform.toolchain.additional_ram_init_commands:
+            for cmd in self.platform.toolchain.additional_ram_init_commands:
                 tcl.append(cmd)
         #---------------------------------------------------------------------------------        
               
